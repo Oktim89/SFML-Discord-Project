@@ -181,13 +181,13 @@ void Game::mouseMoved(const sf::Event::MouseMoved* event)
     board->mouseMoved(event);
 }
 
-void Game::renderScrennShare(sf::RenderWindow& w)
+void Game::renderScreenShare(sf::RenderWindow& w)
 {
 
-    /* rect.setFillColor(sf::Color::Red);
+     rect.setFillColor(sf::Color::Red);
      rect.setSize({ 500,500 });
      rect.setPosition({ 300,300 });
-     w.draw(rect);*/
+     w.draw(rect);
    
 
 }

@@ -24,7 +24,7 @@ public:
 	void keyPressed(const sf::Event::KeyPressed* event);
 	void keyReleased(const sf::Event::KeyReleased* event);
 	void mouseMoved(const sf::Event::MouseMoved* event);
-	void renderScrennShare(sf::RenderWindow& w);
+	void renderScreenShare(sf::RenderWindow& w);
 
 	enum GameState
 	{
