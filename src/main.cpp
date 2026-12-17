@@ -7,145 +7,295 @@
 std::vector<std::string> openWindows;
 HWND desthWnd;
 HWND _hWnd;
+bool done(HANDLE& hFile, HBITMAP& hOldBitmap, HDC& hdcMemDC, HBITMAP& hbmSource, HDC& hdcSource, HDC& hdcWindow, bool success) {
+    if (hFile != INVALID_HANDLE_VALUE)
+        CloseHandle(hFile);
+
+    if (hOldBitmap && hdcMemDC)
+        SelectObject(hdcMemDC, hOldBitmap);
+
+    if (hbmSource)
+        DeleteObject(hbmSource);
+
+    if (hdcMemDC)
+        DeleteDC(hdcMemDC);
+
+    ReleaseDC(_hWnd, hdcSource);
+    ReleaseDC(desthWnd, hdcWindow);
+
+    return success;
+}
+
 bool getScreenImage() {
     
-     desthWnd = ::FindWindow(0, TEXT("@Screen_Share"));
-    _hWnd= ::FindWindow(0, TEXT("@NETWORK_fox_n_hounds"));
+
+    desthWnd = ::FindWindow(0, TEXT("@Screen_Share"));
+    _hWnd = ::FindWindow(0, TEXT("@NETWORK_fox_n_hounds"));
+
+    if (_hWnd == NULL || desthWnd == NULL)
+    {
+        std::cout << "Couldnt find network nor screen share window\n";
+        return false;
+    }
+
+    // Get window device contexts
+    HDC hdcSource = GetDC(_hWnd);
+    HDC hdcWindow = GetDC(desthWnd);
+
+    if (!hdcSource || !hdcWindow)
+    {
+        std::cout << "Failed to get window DC\n";
+
+        if (hdcSource) ReleaseDC(_hWnd, hdcSource);
+        if (hdcWindow) ReleaseDC(desthWnd, hdcWindow);
+
+        return false;
+    }
+
+    HDC hdcMemDC = NULL;
+    HBITMAP hbmSource = NULL;
+    HBITMAP hOldBitmap = NULL;
+    HANDLE hDIB = NULL;
+    HANDLE hFile = INVALID_HANDLE_VALUE;
+
+    bool success = false;
+
+    RECT rcSource;
+    RECT rcDest;
+
+    GetClientRect(_hWnd, &rcSource);
+    GetClientRect(desthWnd, &rcDest);
+
+    int width = rcSource.right - rcSource.left;
+    int height = rcSource.bottom - rcSource.top;
+
+    if (width <= 0 || height <= 0)
+    {
+        std::cout << "Invalid source dimensions\n";
+       return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
+
+    // Create memory DC compatible with SOURCE
+    hdcMemDC = CreateCompatibleDC(hdcSource);
+
+    if (!hdcMemDC)
+    {
+        std::cout << "Failed to create memory DC\n";
+       return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
+
+    // Create bitmap with SOURCE dimensions
+    hbmSource = CreateCompatibleBitmap(hdcSource, width, height);
+    HGDIOBJ oldObject = SelectObject(hdcMemDC, hbmSource);
+
+    if (oldObject == NULL || oldObject == HGDI_ERROR)
+    {
+        std::cout << "SelectObject FAILED: "
+            << GetLastError() << std::endl;
+    }
+    else
+    {
+        std::cout << "SelectObject SUCCESS\n";
+
+        hOldBitmap = (HBITMAP)oldObject;
+    }
+
+    HGDIOBJ currentBitmap = GetCurrentObject(hdcMemDC, OBJ_BITMAP);
+
+    std::cout << "Current bitmap: " << currentBitmap << std::endl;
+    std::cout << "Our bitmap:     " << hbmSource << std::endl;
+    if (!hbmSource)
+    {
+        std::cout << "Failed to create bitmap\n";
+       return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
+    std::cout << "hdcSource: " << hdcSource << std::endl;
+    std::cout << "hdcMemDC: " << hdcMemDC << std::endl;
+    std::cout << "hbmSource: " << hbmSource << std::endl;
+    // Select bitmap into memory DC
+    HGDIOBJ result = SelectObject(hdcMemDC, hbmSource);
+
+    if (result == NULL || result == HGDI_ERROR)
+    {
+        std::cout << "SelectObject failed: "
+            << GetLastError() << std::endl;
+        return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
         
-      
-        if (_hWnd == NULL || desthWnd==NULL ) {
-            std::cout << "Couldnt find network nor screen share window " << std::endl;
-            
+    }
+
+    hOldBitmap = (HBITMAP)result;
+
+    // Copy source window into memory bitmap
+    BOOL printResult = PrintWindow(
+        _hWnd,
+        hdcMemDC,
+        PW_RENDERFULLCONTENT
+    );
+
+    if (!printResult)
+    {
+        std::cout << "PrintWindow failed: "
+            << GetLastError() << std::endl;
+    }
+    else
+    {
+        std::cout << "PrintWindow succeeded!" << std::endl;
+    }
+
+
+    // Also display source on destination window
+    SetStretchBltMode(hdcWindow, COLORONCOLOR);
+
+    if (!StretchBlt(
+        hdcWindow,
+        0, 0,
+        rcDest.right, rcDest.bottom,
+        hdcMemDC,
+        0, 0,
+        width, height,
+        SRCCOPY))
+    {
+        std::cout << "StretchBlt failed\n";
+    }
+
+    // Restore original bitmap before GetDIBits
+    SelectObject(hdcMemDC, hOldBitmap);
+    hOldBitmap = NULL;
+
+    // Prepare bitmap information
+    BITMAPINFO bi{};
+
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = width;
+
+    // Negative height means top-down bitmap
+    bi.bmiHeader.biHeight = -height;
+
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    bi.bmiHeader.biSizeImage = width * height * 4;
+
+    DWORD dwBmpSize = bi.bmiHeader.biSizeImage;
+
+    // Allocate pixel buffer
+    std::vector<BYTE> pixels(dwBmpSize);
+   // HBRUSH redBrush = CreateSolidBrush(RGB(255, 0, 0));
+
+   /* RECT testRect = { 0, 0, 200, 200 };
+
+    FillRect(hdcMemDC, &testRect, redBrush);
+
+    DeleteObject(redBrush);
+    std::cout << "FillRect: "
+        << GetLastError() << std::endl;*/
+    HGDIOBJ selected = GetCurrentObject(hdcMemDC, OBJ_BITMAP);
+
+    std::cout << "Bitmap selected: "
+        << (selected == hbmSource) << std::endl;
+    // Extract bitmap pixels
+    int lines = GetDIBits(
+        hdcSource,
+        hbmSource,
+        0,
+        height,
+        pixels.data(),
+        &bi,
+        DIB_RGB_COLORS
+    );
+
+    if (lines != height)
+    {
+        std::cout << "GetDIBits failed. Lines: " << lines
+            << " Error: " << GetLastError() << "\n";
+        return done(hFile,hOldBitmap,hdcMemDC,hbmSource,hdcSource,hdcWindow,success);
+    }
+
+    // Create BMP file
+    hFile = CreateFile(
+        TEXT("../Data/image.bmp"),
+        GENERIC_WRITE,
+        0,
+        NULL,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL
+    );
+
+    if (hFile == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+
+        std::cout << "Failed to create BMP file. Error: "
+            << error << std::endl;
+
+        LPVOID messageBuffer = nullptr;
+
+        FormatMessage(
+            FORMAT_MESSAGE_ALLOCATE_BUFFER |
+            FORMAT_MESSAGE_FROM_SYSTEM |
+            FORMAT_MESSAGE_IGNORE_INSERTS,
+            NULL,
+            error,
+            MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
+            (LPTSTR)&messageBuffer,
+            0,
+            NULL
+        );
+
+        if (messageBuffer)
+        {
+            std::wcout << (LPCTSTR)messageBuffer << std::endl;
+            LocalFree(messageBuffer);
         }
-        else {
-            /*int l= ::GetWindowTextLength(_hWnd);
-            std::cout << "L: " << l << std::endl;*/
-            HDC hdcSource; //MAin screen to capture image
-            HDC hdcWindow;// ScreenShare window , where image will be displayed
-            HDC hdcMemDC = NULL;
-            HBITMAP hbmSource = NULL;
-            BITMAP bmpSource;
-            DWORD dwBytesWritten = 0;
-            DWORD dwSizeofDIB = 0;
-            HANDLE hFile = NULL;
-            char* lpbitmap = NULL;
-            HANDLE hDIB = NULL;
-            DWORD dwBmpSize = 0;
 
-            hdcSource = GetDC(_hWnd); //get the device context
-            hdcWindow = GetDC(desthWnd);
-            hdcMemDC = CreateCompatibleDC(hdcWindow);
-            if (!hdcMemDC) {
-                return false;
-            }
-            RECT rcSource;
-            RECT rcDest;
-            
-            GetClientRect(_hWnd, &rcSource);// get rect of main window
-            GetClientRect(desthWnd, &rcDest);//get rect of destination window
-            SetStretchBltMode(hdcWindow,HALFTONE);
-           
-            if (!StretchBlt(hdcWindow,
-                0, 0,
-                rcDest.right, rcDest.bottom,
-                hdcSource,
-                0, 0,
-                rcSource.right,
-                rcSource.bottom,
-                SRCCOPY))
-            {
-                std::cout << "Couldnt copy source into destination maybe do a switcharoo" << std::endl;
-                goto done;
-                
-            }
-            hbmSource = CreateCompatibleBitmap(hdcWindow, rcDest.right - rcDest.left, rcDest.bottom - rcDest.top);
-           
-          
-            if (!hbmSource)
-            {
-                std::cout << "Creating compatilble bitmap failed" << std::endl;
-                goto done;
-            }
-            SelectObject(hdcMemDC, hbmSource);
-            if (!BitBlt(hdcMemDC,
-                0, 0,
-                rcSource.right,rcSource.bottom,
-                hdcSource,
-                0, 0,
-                SRCCOPY))
-            {
-                std::cout << "HDCMEM issue" << std::endl;
-                goto done;
-            }
+        return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
 
-            GetObject(hbmSource, sizeof(BITMAP), &bmpSource);
-            BITMAPFILEHEADER   bmfHeader;
-            BITMAPINFOHEADER   bi;
+    // Prepare BMP headers
+    BITMAPFILEHEADER bmfHeader{};
 
-            bi.biSize = sizeof(BITMAPINFOHEADER);
-            bi.biWidth = bmpSource.bmWidth;
-            bi.biHeight = bmpSource.bmHeight;
-            bi.biPlanes = 1;
-            bi.biBitCount = 32;
-            bi.biCompression = BI_RGB;
-            bi.biSizeImage = 0;
-            bi.biXPelsPerMeter = 0;
-            bi.biYPelsPerMeter = 0;
-            bi.biClrUsed = 0;
-            bi.biClrImportant = 0;
-           
-            dwBmpSize = ((bmpSource.bmWidth * bi.biBitCount + 31) / 32) * 4 * bmpSource.bmHeight;
+    bmfHeader.bfType = 0x4D42; // BM
+    bmfHeader.bfOffBits =
+        sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
 
-            hDIB = GlobalAlloc(GHND, dwBmpSize);
-            lpbitmap = (char*)GlobalLock(hDIB);//returns a pointer that we will convert into a char*
+    bmfHeader.bfSize = bmfHeader.bfOffBits + dwBmpSize;
 
-            // Gets the "bits" from the bitmap, and copies them into a buffer 
-            // that's pointed to by lpbitmap.
-            GetDIBits(hdcWindow, hbmSource, 0,
-                (UINT)bmpSource.bmHeight,
-                lpbitmap,
-                (BITMAPINFO*)&bi, DIB_RGB_COLORS);
+    // Write headers and pixels
+    DWORD written = 0;
 
-            // A file is created, this is where we will save the screen capture.
-            hFile = CreateFile("../Data/image.bmp",
-                GENERIC_WRITE,
-                0,
-                NULL,
-                CREATE_ALWAYS,
-                FILE_ATTRIBUTE_NORMAL, NULL);
-            // Add the size of the headers to the size of the bitmap to get the total file size.
-            dwSizeofDIB = dwBmpSize + sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+    if (!WriteFile(hFile, &bmfHeader, sizeof(bmfHeader), &written, NULL)
+        || written != sizeof(bmfHeader))
+    {
+        std::cout << "Failed to write BMP file header\n";
+       return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
 
-            // Offset to where the actual bitmap bits start.
-            bmfHeader.bfOffBits = (DWORD)sizeof(BITMAPFILEHEADER) + (DWORD)sizeof(BITMAPINFOHEADER);
+    if (!WriteFile(hFile, &bi.bmiHeader,
+        sizeof(BITMAPINFOHEADER), &written, NULL)
+        || written != sizeof(BITMAPINFOHEADER))
+    {
+        std::cout << "Failed to write BMP info header\n";
+        return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
 
-            // Size of the file.
-            bmfHeader.bfSize = dwSizeofDIB;
+    if (!WriteFile(hFile, pixels.data(), dwBmpSize, &written, NULL)
+        || written != dwBmpSize)
+    {
+        std::cout << "Failed to write bitmap pixels\n";
+       return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+    }
 
-            // bfType must always be BM for Bitmaps.
-            bmfHeader.bfType = 0x4D42; // BM.
+    success = true;
 
-            WriteFile(hFile, (LPSTR)&bmfHeader, sizeof(BITMAPFILEHEADER), &dwBytesWritten, NULL);
-            WriteFile(hFile, (LPSTR)&bi, sizeof(BITMAPINFOHEADER), &dwBytesWritten, NULL);
-            WriteFile(hFile, (LPSTR)lpbitmap, dwBmpSize, &dwBytesWritten, NULL);
+    std::cout << "Image saved successfully!\n";
 
-            // Unlock and Free the DIB from the heap.
-            GlobalUnlock(hDIB);
-            GlobalFree(hDIB);
 
-            // Close the handle for the file that was created.
-            CloseHandle(hFile);
 
-        done:
-            DeleteObject(hbmSource);
-            DeleteObject(hdcMemDC);
-            ReleaseDC(_hWnd, hdcSource);
-            ReleaseDC(desthWnd, hdcWindow);
-            
-        }
-    
-    
-    
+    return done(hFile, hOldBitmap, hdcMemDC, hbmSource, hdcSource, hdcWindow, success);
+
+  
+
     
 }
 
@@ -274,7 +424,7 @@ int main()
         sf::Image image = texture.copyToImage();
 
         // Save as BMP
-        image.saveToFile("image.bmp");
+        image.saveToFile("screen.bmp");
     }
 
     return 0;

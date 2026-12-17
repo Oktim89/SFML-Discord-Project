@@ -10,6 +10,7 @@
 #include "AudioServer.h"
 #include "AudioClient.h"
 #include "Move.h"
+#include<vector>
 
 class Game
 {
