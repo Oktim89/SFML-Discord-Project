@@ -1,106 +1,128 @@
 #include "ScreenShareRecorder.h"
+#include<chrono>
+#include <algorithm>
+#include <iostream>
+#include <utility>
 
-
-bool ScreenShareRecorder::getNextChunk(ScreenChunk& chunk)
+bool ScreenShareRecorder::setScreen(const sf::Image& image)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
+    const sf::Vector2u size = image.getSize();
 
-    // Get another frame if necessary
-    if (!m_hasCurrentFrame)
+    if (size.x == 0 || size.y == 0)
     {
-        if (m_samples.empty())
-            return false;
-
-        m_currentFrame = std::move(m_samples.front());
-        m_samples.pop();
-
-        m_currentOffset = 0;
-
-        if (m_currentFrame.empty())
-            return false;
-
-        ++m_currentFrameID;
-        m_hasCurrentFrame = true;
-    }
-
-    // Calculate total chunks for this frame
-    std::size_t totalChunks =
-        (m_currentFrame.size() + MAX_CHUNK_SIZE - 1)
-        / MAX_CHUNK_SIZE;
-
-    // Calculate current chunk size
-    std::size_t remaining =
-        m_currentFrame.size() - m_currentOffset;
-
-    std::size_t chunkSize =
-        std::min(remaining, MAX_CHUNK_SIZE);
-
-    // Set chunk metadata
-    chunk.frameID = m_currentFrameID;
-
-    chunk.chunkIndex =
-        static_cast<std::uint32_t>(m_currentOffset / MAX_CHUNK_SIZE);
-
-    chunk.totalChunks =
-        static_cast<std::uint32_t>(totalChunks);
-
-    // Copy pixel data into chunk
-    chunk.data.assign(
-        m_currentFrame.begin() + m_currentOffset,
-        m_currentFrame.begin() + m_currentOffset + chunkSize
-    );
-    chunk.width = screen.getSize().x;
-    chunk.height = screen.getSize().y;
-    // Move offset forward
-    m_currentOffset += chunkSize;
-
-    // Finished sending this frame
-    if (m_currentOffset >= m_currentFrame.size())
-    {
-        m_currentFrame.clear();
-        m_currentOffset = 0;
-        m_hasCurrentFrame = false;
-    }
-
-    return true;
-}
-
-
-
-bool ScreenShareRecorder::setScreen(sf::Image& _screen)
-{
-    if (_screen.getSize().x == 0 || _screen.getSize().y == 0)
-    {
-        std::cout << "Couldn't copy the contents" << std::endl;
+        std::cout << "ScreenShareRecorder: received an empty image\n";
         return false;
     }
 
     std::lock_guard<std::mutex> lock(m_mutex);
-
-    screen = _screen;
-
+    m_screen = image;
     return true;
 }
-
 
 void ScreenShareRecorder::onProcessSamples()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-
-    if (screen.getSize().x == 0 || screen.getSize().y == 0)
+  
+ 
+    const sf::Vector2u size = m_screen.getSize();
+    if (size.x == 0 || size.y == 0)
         return;
+    //auto start = std::chrono::steady_clock::now();
 
-    const std::uint8_t* pixels = screen.getPixelsPtr();
+    const auto encoded = m_screen.saveToMemory("jpg");
 
-    if (!pixels)
+    //auto end = std::chrono::steady_clock::now();
+    //auto elapsed =
+    //    std::chrono::duration_cast<std::chrono::milliseconds>(
+    //        end - start
+    //    ).count();
+
+   /* std::cout << "JPEG compression took: "
+        << elapsed << " ms\n";*/
+    // Encode the whole image first. Do not compress individual UDP chunks.
+    
+
+    if (!encoded || encoded->empty())
+    {
+        std::cout << "ScreenShareRecorder: JPEG compression failed\n";
         return;
+    }
 
-    std::size_t size =
-        static_cast<std::size_t>(screen.getSize().x) *
-        screen.getSize().y * 4;
+    QueuedFrame frame;
+    frame.data = *encoded;
+    frame.width = size.x;
+    frame.height = size.y;
+    
 
-    // Copy the complete screen frame into the queue
-    std::vector<std::uint8_t> frame(pixels, pixels + size);
 
-    m_samples.push(std::move(frame));
+    //std::cout << "Compressed size: "
+    //    << encoded->size() / 1024
+    //    << " KB\n";
+
+   /* std::cout << "Screen frame compressed: "
+              << (static_cast<std::size_t>(size.x) * size.y * 4)
+              << " raw bytes -> "
+              << frame.compressedData.size()
+              << " JPEG bytes\n";*/
+
+    // Avoid building up a queue of old screenshots if transmission falls behind.
+    while (m_frameQueue.size() >= 2)
+        m_frameQueue.pop();
+
+    m_frameQueue.push(std::move(frame));
+}
+
+
+bool ScreenShareRecorder::getNextChunk(ScreenChunk& chunk)
+{
+    // If we've finished the previous frame, get another one.
+    if (m_currentFrame.data.empty())
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+
+        // Nothing new to send.
+        if (m_frameQueue.empty())
+            return false;
+
+        m_currentFrame = std::move(m_frameQueue.front());
+        m_frameQueue.pop();
+
+        m_currentChunkIndex = 0;
+    }
+
+    const std::size_t totalChunks =
+        (m_currentFrame.data.size() + MAX_CHUNK_SIZE - 1)
+        / MAX_CHUNK_SIZE;
+
+    const std::size_t offset =
+        m_currentChunkIndex * MAX_CHUNK_SIZE;
+
+    const std::size_t chunkSize =
+        std::min(
+            MAX_CHUNK_SIZE,
+            m_currentFrame.data.size() - offset
+        );
+
+    chunk.frameID = m_currentFrame.frameID;
+    chunk.chunkIndex = static_cast<std::uint32_t>(m_currentChunkIndex);
+    chunk.totalChunks = static_cast<std::uint32_t>(totalChunks);
+
+    chunk.width = m_currentFrame.width;
+    chunk.height = m_currentFrame.height;
+
+    chunk.data.assign(
+        m_currentFrame.data.begin() + offset,
+        m_currentFrame.data.begin() + offset + chunkSize
+    );
+
+    ++m_currentChunkIndex;
+
+    // All chunks of this frame have now been handed to the sender.
+    if (m_currentChunkIndex >= totalChunks)
+    {
+        m_currentFrame.data.clear();
+        m_currentChunkIndex = 0;
+    }
+
+    return true;
 }

@@ -300,20 +300,14 @@ bool getScreenImage() {
 }
 
 void screenShare(Game& game) {
-    if (!game.screen_share) {
-        return;
-    }
+  
     sf::RenderWindow screenShareWindow(sf::VideoMode({ 1350, 900 }), "@Screen_Share");
-    if (!game.screen_share) {
-        screenShareWindow.close();
-    }
+  
     bool once = true;
     while (screenShareWindow.isOpen())
     {
 
-        if (!game.screen_share) {
-            screenShareWindow.close();
-        }
+       
         while (const std::optional event = screenShareWindow.pollEvent())
         {
             //Close was requested, close the window

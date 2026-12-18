@@ -1,69 +1,60 @@
 #pragma once
-#include <SFML/Network.hpp>
+
 #include <SFML/Audio.hpp>
+#include <SFML/Graphics/Image.hpp>
+#include <SFML/Network.hpp>
+
 #include <atomic>
-#include<iostream>
-#include <thread>
-#include "AudioStreamRecorder.h"
-#include "ScreenShareRecorder.h"
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <vector>
-#include <cstdint>
+
+#include "AudioStreamRecorder.h"
+#include "PacketType.h"
 
 class AudioClient
 {
 public:
-	void connect();
-	void run();
-	void play(const std::vector<std::int16_t>& samples);
+    void connect();
+    void run();
+    void play(const std::vector<std::int16_t>& samples);
+    void processScreenPacket(sf::Packet& packet);
 
-	void processScreenPacket(sf::Packet& packet);
-	std::atomic<bool> running = true;
-	std::atomic<bool> connected = false;
+    std::atomic<bool> running{ true };
+    std::atomic<bool> connected{ false };
 
-	std::unique_ptr<sf::UdpSocket> socket;
-	int port = 54000;
-	std::unique_ptr<sf::UdpSocket> check_socket;
-	
-	
-	int size = 0;
-	bool played = false;
+    std::unique_ptr<sf::UdpSocket> socket;
+    sf::Image decodedImage;
 private:
-	bool recieved = false;
-	std::size_t received;
-	unsigned short r_port;
-	std::optional<sf::IpAddress> sender;
-	AudioStreamRecorder recorder;
-	sf::SoundBuffer buffer;
-	std::unique_ptr<sf::Sound> sound;
-	enum class PacketType : std::uint8_t {
-		AUDIO = 0,
-		END = 1,
-		ScreenShare = 2,
-		ScreenShareEnd = 3
-	};
-	struct ReceivedFrame
-	{
-		std::vector<std::vector<std::uint8_t>> chunks;
-		std::size_t receivedChunks = 0;
+    static constexpr std::size_t MAX_CHUNK_SIZE = 1100;
+    static constexpr std::size_t MAX_FRAME_CHUNKS = 10000;
 
-		std::uint32_t width = 0;
-		std::uint32_t height = 0;
-	};
+    struct ReceivedFrame
+    {
+        std::vector<std::vector<std::uint8_t>> chunks;
+        std::size_t receivedChunks = 0;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::chrono::steady_clock::time_point lastPacketAt;
+    };
 
-	std::unordered_map<std::uint32_t, ReceivedFrame> m_receivedFrames;
+    void discardExpiredFrames();
 
+    unsigned short senderPort{};
+    std::optional<sf::IpAddress> sender;
 
-	friend sf::Packet& operator<<(sf::Packet& packet, const PacketType& type)
-	{
-		return packet << static_cast<std::uint8_t>(type);
-	}
+    AudioStreamRecorder recorder;
+    sf::SoundBuffer buffer;
+    std::unique_ptr<sf::Sound> sound;
 
-	friend sf::Packet& operator>>(sf::Packet& packet, PacketType& type)
-	{
-		std::uint8_t value;
-		packet >> value;
-		type = static_cast<PacketType>(value);
-		return packet;
-	}
+    std::unordered_map<std::uint32_t, ReceivedFrame> receivedFrames;
+
+    // The receive thread writes this. If the render thread reads it later,
+    // protect that access with this mutex too.
+    std::mutex imageMutex;
+    sf::Image latestScreenImage;
 };

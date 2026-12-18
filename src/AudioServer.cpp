@@ -1,32 +1,21 @@
 #include "AudioServer.h"
 
-AudioServer::AudioServer(AudioStreamRecorder& m_recorder, ScreenShareRecorder& screen_recorder)
-    : audioRecorder(m_recorder), screenRecorder(screen_recorder)
+#include <SFML/System/Sleep.hpp>
+
+AudioServer::AudioServer(AudioStreamRecorder& audioRecorderRef,
+                         ScreenShareRecorder& screenRecorderRef)
+    : audioRecorder(audioRecorderRef),
+      screenRecorder(screenRecorderRef)
 {
-	
-
 }
 
-void AudioServer::init() {
-
-	if (u_socket.bind(53000) != sf::Socket::Status::Done) {
-		std::cout << "Error";
-	}
-	
-
-	
-	
-
-
-
-	m_current_sample = 0;
-	
-
+void AudioServer::init()
+{
+    if (socket.bind(53000) != sf::Socket::Status::Done)
+        std::cout << "AudioServer: failed to bind UDP port 53000\n";
+    else
+        std::cout << "AudioServer bound to UDP port 53000\n";
 }
-
-
-
-
 
 void AudioServer::input()
 {
@@ -38,10 +27,7 @@ void AudioServer::input()
     {
         bool sentSomething = false;
 
-        // -------------------------
-        // AUDIO
-        // -------------------------
-
+        // Send audio when a chunk is available.
         std::vector<std::int16_t> audioChunk;
 
         if (audioRecorder.getNextChunk(audioChunk))
@@ -49,20 +35,13 @@ void AudioServer::input()
             sf::Packet packet;
             packet << PacketType::AUDIO;
 
-            for (std::int16_t sample : audioChunk)
-            {
+            for (const std::int16_t sample : audioChunk)
                 packet << sample;
-            }
 
-            if (u_socket.send(
-                packet,
-                sf::IpAddress::Broadcast,
-                53001
-            ) != sf::Socket::Status::Done)
+            if (socket.send(packet, sf::IpAddress::Broadcast, 53001)
+                != sf::Socket::Status::Done)
             {
-                std::cout << "Failed to send audio packet\n";
-                running = false;
-                break;
+                std::cout << "AudioServer: failed to send audio packet\n";
             }
 
             sentSomething = true;
@@ -72,108 +51,59 @@ void AudioServer::input()
             sf::Packet packet;
             packet << PacketType::END;
 
-            if (u_socket.send(
-                packet,
-                sf::IpAddress::Broadcast,
-                53001
-            ) != sf::Socket::Status::Done)
+            if (socket.send(packet, sf::IpAddress::Broadcast, 53001)
+                != sf::Socket::Status::Done)
             {
-                std::cout << "Failed to send END packet\n";
-            }
-            else
-            {
-                std::cout << "Audio END packet sent\n";
+                std::cout << "AudioServer: failed to send audio END packet\n";
             }
 
             audioEndSent = true;
             sentSomething = true;
         }
 
-        // -------------------------
-        // SCREEN SHARE
-        // -------------------------
+        // Send one screen chunk per pass, sharing the same UDP socket.
+      // Send a small batch of screen chunks
 
-        ScreenShareRecorder::ScreenChunk screenChunk;
+        constexpr int CHUNKS_PER_BATCH = 8;
 
-        if (screenRecorder.getNextChunk(screenChunk))
+        for (int i = 0; i < CHUNKS_PER_BATCH; ++i)
         {
+            ScreenShareRecorder::ScreenChunk chunk;
+
+            if (!screenRecorder.getNextChunk(chunk))
+                break;
+
             sf::Packet packet;
-          
-            packet << PacketType::ScreenShare;
-            packet << screenChunk.frameID;
-            packet << screenChunk.chunkIndex;
-            packet << screenChunk.totalChunks;
-            packet << screenChunk.width;
-            packet << screenChunk.height;
+
+            packet << PacketType::SCREEN_SHARE;
+            packet << chunk.frameID;
+            packet << chunk.chunkIndex;
+            packet << chunk.totalChunks;
+            packet << chunk.width;
+            packet << chunk.height;
 
             packet.append(
-                screenChunk.data.data(),
-                screenChunk.data.size()
+                chunk.data.data(),
+                chunk.data.size()
             );
 
-            if (u_socket.send(
+            if (socket.send(
                 packet,
                 sf::IpAddress::LocalHost,
                 53001
             ) != sf::Socket::Status::Done)
             {
                 std::cout << "Failed to send screen packet\n";
-                running = false;
                 break;
             }
-            sf::sleep(sf::milliseconds(15));
-
-            sentSomething = true;
-            std::cout << "Sending frame: " << screenChunk.frameID
-                << " | Chunk: " << screenChunk.chunkIndex
-                << " / " << screenChunk.totalChunks
-                << std::endl;
-            
         }
 
-       
+        sf::sleep(sf::milliseconds(1));
+
+
+    
+
         if (!sentSomething)
-        {
             sf::sleep(sf::milliseconds(1));
-        }
     }
 }
-
-
-
-
-
-
-bool AudioServer::onGetData(int samplesToStream)
-{
-	
-	data.chunk_frame.clear();
-
-	
-	if (m_current_sample >= samples.size())
-	{
-		return false;
-	}
-
-	// Calculate how many samples remain
-	int remaining = samples.size() - m_current_sample;
-
-	// Take either 100 samples or whatever remains
-	int samplesToCopy = std::min(samplesToStream, remaining);
-
-	for (int i = 0; i < samplesToCopy; i++)
-	{
-		std::int16_t d = samples[m_current_sample + i];
-		data.chunk_frame.push_back(d);
-	}
-
-	data.sampleCount = samplesToCopy;
-
-	// Move our position forward
-	m_current_sample += samplesToCopy;
-
-	return true;
-}
-
-
-

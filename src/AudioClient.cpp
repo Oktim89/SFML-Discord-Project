@@ -1,374 +1,258 @@
 #include "AudioClient.h"
 
-void AudioClient::connect() {
-	recorder.setChannelCount(2);
-	if(socket==nullptr){ socket = std::make_unique<sf::UdpSocket>(); }
-	if (check_socket == nullptr) { check_socket = std::make_unique<sf::UdpSocket>(); }
-	
-	if (socket->bind(53001) != sf::Socket::Status::Done)
-	{
-		std::cout << "Client couldnt bind to port" << std::endl;
-	}
-	else {
-		std::cout << "We binded" << std::endl;
-		std::cout << socket->getLocalPort() << std::endl;
-	}
+#include <SFML/System/Sleep.hpp>
 
+#include <algorithm>
+#include <iostream>
+#include <utility>
 
-	
-	socket->setBlocking(true);
-  
+void AudioClient::connect()
+{
+    recorder.setChannelCount(2);
 
+    if (!socket)
+        socket = std::make_unique<sf::UdpSocket>();
+
+    if (socket->bind(53001) != sf::Socket::Status::Done)
+    {
+        std::cout << "AudioClient: could not bind UDP port 53001\n";
+        return;
+    }
+
+    // Blocking receive is appropriate here because run() is on its own thread.
+    socket->setBlocking(true);
+
+    std::cout << "AudioClient bound to UDP port "
+              << socket->getLocalPort() << '\n';
 }
-
-
 
 void AudioClient::run()
 {
-    std::cout << "In Client running state\n";
+    if (!socket)
+    {
+        std::cout << "AudioClient: connect() must be called before run()\n";
+        return;
+    }
+
+    std::cout << "AudioClient receive loop started\n";
 
     while (running)
     {
         sf::Packet packet;
-
-        auto status = socket->receive(packet, sender, r_port);
-
-        // Non-blocking socket: no packet available yet
-        if (status == sf::Socket::Status::NotReady)
-        {
-            std::cout << "Socket receive nada yet\n";
-            sf::sleep(sf::milliseconds(1));
-            continue;
-        }
+        const auto status = socket->receive(packet, sender, senderPort);
 
         if (status != sf::Socket::Status::Done)
         {
-            std::cout << "Socket receive error\n";
+            if (running)
+                std::cout << "AudioClient: UDP receive error\n";
             continue;
         }
 
-        // Read packet type first
-        PacketType type;
-
+        PacketType type{};
         if (!(packet >> type))
         {
-            std::cout << "Invalid packet type\n";
+            std::cout << "AudioClient: invalid packet type\n";
             continue;
         }
-        
 
         switch (type)
         {
         case PacketType::AUDIO:
         {
-           
             std::vector<std::int16_t> samples;
-            std::int16_t sample;
+            std::int16_t sample{};
 
             while (packet >> sample)
-            {
                 samples.push_back(sample);
-            }
 
             if (!samples.empty())
-            {
                 play(samples);
-            }
 
             break;
         }
 
         case PacketType::END:
-        {
             recorder.stop();
-            std::cout << "Finished audio transmission\n";
+            std::cout << "Audio transmission ended\n";
             break;
-        }
 
-        case PacketType::ScreenShare:
-        {
-       
+        case PacketType::SCREEN_SHARE:
             processScreenPacket(packet);
             break;
-        }
 
         default:
-        {
-            std::cout << "Unknown packet type\n";
+            std::cout << "AudioClient: unknown packet type\n";
             break;
         }
-        }
+
+        discardExpiredFrames();
     }
 }
+
 void AudioClient::play(const std::vector<std::int16_t>& samples)
 {
-	buffer.loadFromSamples(
-		samples.data(),
-		samples.size(),
-		2,
-		44100,recorder.getChannelMap()
-	);
+    if (!buffer.loadFromSamples(
+            samples.data(),
+            samples.size(),
+            2,
+            44100,
+            recorder.getChannelMap()))
+    {
+        std::cout << "AudioClient: failed to load audio samples\n";
+        return;
+    }
 
-	sound = std::make_unique<sf::Sound>(buffer);
-	sound->play();
+    sound = std::make_unique<sf::Sound>(buffer);
+    sound->play();
 }
 
 void AudioClient::processScreenPacket(sf::Packet& packet)
 {
-    constexpr std::size_t CHUNK_SIZE = 1100;
-    constexpr std::size_t MAX_MISSING_CHUNKS = 10;
-    constexpr std::size_t BYTES_PER_PIXEL = 4;
+    std::uint32_t frameID{};
+    std::uint32_t chunkIndex{};
+    std::uint32_t totalChunks{};
+    std::uint32_t width{};
+    std::uint32_t height{};
 
-    ScreenShareRecorder::ScreenChunk chunk;
-
-    // Extract screen metadata
-    if (!(packet >> chunk.frameID
-        >> chunk.chunkIndex
-        >> chunk.totalChunks
-        >> chunk.width
-        >> chunk.height))
+    if (!(packet >> frameID >> chunkIndex >> totalChunks >> width >> height))
     {
-        std::cout << "Invalid screen packet header\n";
+        std::cout << "AudioClient: invalid screen packet header\n";
         return;
     }
 
-    // Validate metadata
-    if (chunk.totalChunks == 0 ||
-        chunk.totalChunks > 10000 ||
-        chunk.chunkIndex >= chunk.totalChunks ||
-        chunk.width == 0 ||
-        chunk.height == 0)
+    if (totalChunks == 0 ||
+        totalChunks > MAX_FRAME_CHUNKS ||
+        chunkIndex >= totalChunks ||
+        width == 0 || height == 0)
     {
-        std::cout << "Invalid screen metadata\n";
+        std::cout << "AudioClient: invalid screen packet metadata\n";
         return;
     }
 
-    // Locate pixel data
     const std::size_t dataOffset = packet.getReadPosition();
     const std::size_t packetSize = packet.getDataSize();
 
     if (dataOffset >= packetSize)
     {
-        std::cout << "Screen packet contains no pixel data\n";
+        std::cout << "AudioClient: screen packet has no payload\n";
         return;
     }
 
-    const auto* data =
+    const auto* rawData =
         static_cast<const std::uint8_t*>(packet.getData());
 
-    chunk.data.assign(data + dataOffset, data + packetSize);
+    std::vector<std::uint8_t> payload(
+        rawData + dataOffset,
+        rawData + packetSize
+    );
 
-    // Find or create the frame
-    ReceivedFrame& frame = m_receivedFrames[chunk.frameID];
-
-    if (frame.chunks.empty())
+    if (payload.size() > MAX_CHUNK_SIZE)
     {
-        frame.chunks.resize(chunk.totalChunks);
-        frame.width = chunk.width;
-        frame.height = chunk.height;
-    }
-
-    // Validate frame metadata
-    if (frame.chunks.size() != chunk.totalChunks ||
-        frame.width != chunk.width ||
-        frame.height != chunk.height)
-    {
-        m_receivedFrames.erase(chunk.frameID);
-        std::cout << "Inconsistent screen frame metadata\n";
+        std::cout << "AudioClient: screen chunk is larger than expected\n";
         return;
     }
 
-    // Ignore duplicates
-    if (!frame.chunks[chunk.chunkIndex].empty())
+    auto [it, inserted] = receivedFrames.try_emplace(frameID);
+    ReceivedFrame& frame = it->second;
+
+    if (inserted)
+    {
+        frame.chunks.resize(totalChunks);
+        frame.width = width;
+        frame.height = height;
+    }
+    else if (frame.chunks.size() != totalChunks ||
+             frame.width != width ||
+             frame.height != height)
+    {
+        receivedFrames.erase(it);
+        std::cout << "AudioClient: inconsistent metadata for frame "
+                  << frameID << '\n';
+        return;
+    }
+
+    // Ignore duplicate UDP datagrams.
+    if (!frame.chunks[chunkIndex].empty())
         return;
 
-    // Store chunk
-    frame.chunks[chunk.chunkIndex] = std::move(chunk.data);
-    frame.receivedChunks++;
+    frame.chunks[chunkIndex] = std::move(payload);
+    ++frame.receivedChunks;
+    frame.lastPacketAt = std::chrono::steady_clock::now();
 
-    std::cout << "Frame: " << chunk.frameID
-        << " | Received: " << frame.receivedChunks
-        << " / " << frame.chunks.size()
-        << " | Chunk index: " << chunk.chunkIndex
-        << '\n';
-
-    // Wait until the final indexed chunk arrives
-    if (chunk.chunkIndex != chunk.totalChunks - 1)
+    // A compressed image must be complete before it can be decoded.
+    if (frame.receivedChunks != frame.chunks.size())
         return;
 
-    // Calculate expected image size
-    const std::size_t expectedSize =
-        static_cast<std::size_t>(frame.width) *
-        frame.height * BYTES_PER_PIXEL;
+    std::vector<std::uint8_t> compressedImage;
 
-    // Count missing chunks
-    std::size_t missingChunks = 0;
+    std::size_t compressedSize = 0;
+    for (const auto& part : frame.chunks)
+        compressedSize += part.size();
+
+    compressedImage.reserve(compressedSize);
 
     for (const auto& part : frame.chunks)
+        compressedImage.insert(
+            compressedImage.end(),
+            part.begin(),
+            part.end()
+        );
+
+    // Fast fill with a color
+    //auto* pixels = reinterpret_cast<sf::Color*>(
+    //    const_cast<std::uint8_t*>(decodedImage.getPixelsPtr())
+    //    );
+    //std::fill(pixels, pixels + decodedImage.getSize().x * decodedImage.getSize().y, sf::Color::Black);
+
+    if (!decodedImage.loadFromMemory(
+            compressedImage.data(),
+            compressedImage.size()))
     {
-        if (part.empty())
-            missingChunks++;
+     /*   std::cout << "AudioClient: JPEG decompression failed for frame "
+                  << frameID << '\n';*/
+        receivedFrames.erase(frameID);
+        return;
     }
+   // decodedImage.saveToFile("recon.jpg");
 
-    std::cout << "Missing chunks: " << missingChunks << '\n';
+    const sf::Vector2u decodedSize = decodedImage.getSize();
 
-    // Too many missing chunks: discard frame
-    if (missingChunks > MAX_MISSING_CHUNKS)
+    if (decodedSize.x != frame.width || decodedSize.y != frame.height)
     {
-        std::cout << "Too many missing chunks. Discarding frame.\n";
-        m_receivedFrames.erase(chunk.frameID);
+        //std::cout << "AudioClient: decoded dimensions do not match metadata\n";
+        receivedFrames.erase(frameID);
         return;
     }
 
-    // Create full-sized image buffer
-    std::vector<std::uint8_t> completeFrame(expectedSize, 0);
-
-    // Copy received chunks into their correct positions
-    for (std::size_t i = 0; i < frame.chunks.size(); i++)
     {
-        if (frame.chunks[i].empty())
-            continue;
-
-        const std::size_t offset = i * CHUNK_SIZE;
-
-        if (offset >= expectedSize)
-            continue;
-
-        const std::size_t copySize = std::min(
-            frame.chunks[i].size(),
-            expectedSize - offset
-        );
-
-        std::copy(
-            frame.chunks[i].begin(),
-            frame.chunks[i].begin() + copySize,
-            completeFrame.begin() + offset
-        );
+        std::lock_guard<std::mutex> lock(imageMutex);
+        latestScreenImage = std::move(decodedImage);
     }
 
-    // Interpolate missing chunks
-    if (missingChunks > 0)
-    {
-        std::cout << "Estimating missing pixel data...\n";
+    //std::cout << "Successfully received and decompressed frame "
+    //          << frameID << " (" << compressedSize
+    //          << " compressed bytes, " << decodedSize.x
+    //          << "x" << decodedSize.y << ")\n";
 
-        std::size_t i = 0;
-
-        while (i < frame.chunks.size())
-        {
-            if (!frame.chunks[i].empty())
-            {
-                i++;
-                continue;
-            }
-
-            // Find the end of this consecutive missing region
-            const std::size_t firstMissing = i;
-
-            while (i < frame.chunks.size() &&
-                frame.chunks[i].empty())
-            {
-                i++;
-            }
-
-            const std::size_t lastMissing = i - 1;
-
-            // Convert missing chunk range into pixel positions
-            const std::size_t startByte =
-                firstMissing * CHUNK_SIZE;
-
-            const std::size_t endByte = std::min(
-                (lastMissing + 1) * CHUNK_SIZE,
-                expectedSize
-            );
-
-            const std::size_t firstPixel =
-                startByte / BYTES_PER_PIXEL;
-
-            const std::size_t endPixel =
-                endByte / BYTES_PER_PIXEL;
-
-            const std::size_t totalPixels =
-                expectedSize / BYTES_PER_PIXEL;
-
-            const bool hasLeft =
-                firstPixel > 0;
-
-            const bool hasRight =
-                endPixel < totalPixels;
-
-            // Find the nearest available pixels
-            const std::size_t leftPixel =
-                hasLeft ? firstPixel - 1 : 0;
-
-            const std::size_t rightPixel =
-                hasRight ? endPixel : 0;
-
-            // Estimate every pixel in the missing region
-            for (std::size_t p = firstPixel; p < endPixel; p++)
-            {
-                for (std::size_t channel = 0;
-                    channel < BYTES_PER_PIXEL;
-                    channel++)
-                {
-                    std::uint8_t estimatedValue = 0;
-
-                    if (hasLeft && hasRight)
-                    {
-                        const float t =
-                            static_cast<float>(p - leftPixel) /
-                            static_cast<float>(rightPixel - leftPixel);
-
-                        const std::uint8_t leftValue =
-                            completeFrame[
-                                leftPixel * BYTES_PER_PIXEL + channel
-                            ];
-
-                        const std::uint8_t rightValue =
-                            completeFrame[
-                                rightPixel * BYTES_PER_PIXEL + channel
-                            ];
-
-                        estimatedValue = static_cast<std::uint8_t>(
-                            leftValue +
-                            (rightValue - leftValue) * t
-                            );
-                    }
-                    else if (hasLeft)
-                    {
-                        // Missing data at the end: copy left pixel
-                        estimatedValue = completeFrame[
-                            leftPixel * BYTES_PER_PIXEL + channel
-                        ];
-                    }
-                    else if (hasRight)
-                    {
-                        // Missing data at the beginning: copy right pixel
-                        estimatedValue = completeFrame[
-                            rightPixel * BYTES_PER_PIXEL + channel
-                        ];
-                    }
-
-                    completeFrame[
-                        p * BYTES_PER_PIXEL + channel
-                    ] = estimatedValue;
-                }
-            }
-        }
-    }
-
-    // Reconstruct SFML image
-    sf::Image image(
-        sf::Vector2u(frame.width, frame.height),
-        completeFrame.data()
-    );
-    image.saveToFile("recon.jpeg");
-    std::cout << "Successfully reconstructed frame "
-        << chunk.frameID
-        << " (" << completeFrame.size() << " bytes)\n";
-
-    std::cout << "Image width: " << image.getSize().x
-        << " height: " << image.getSize().y << '\n';
-
-    m_receivedFrames.erase(chunk.frameID);
+    receivedFrames.erase(frameID);
 }
 
+void AudioClient::discardExpiredFrames()
+{
+    const auto now = std::chrono::steady_clock::now();
+
+    for (auto it = receivedFrames.begin(); it != receivedFrames.end();)
+    {
+        // If no packet has arrived for a frame for one second, it is incomplete.
+        if (now - it->second.lastPacketAt > std::chrono::seconds(1))
+        {
+            std::cout << "Discarding incomplete screen frame "
+                      << it->first << '\n';
+            it = receivedFrames.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
