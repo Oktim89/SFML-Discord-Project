@@ -204,30 +204,33 @@ void AudioClient::processScreenPacket(sf::Packet& packet)
     //    );
     //std::fill(pixels, pixels + decodedImage.getSize().x * decodedImage.getSize().y, sf::Color::Black);
 
-    if (!decodedImage.loadFromMemory(
-            compressedImage.data(),
-            compressedImage.size()))
+    sf::Image newImage;
+
+    if (!newImage.loadFromMemory(
+        compressedImage.data(),
+        compressedImage.size()))
     {
-     /*   std::cout << "AudioClient: JPEG decompression failed for frame "
-                  << frameID << '\n';*/
         receivedFrames.erase(frameID);
         return;
     }
-   // decodedImage.saveToFile("recon.jpg");
 
-    const sf::Vector2u decodedSize = decodedImage.getSize();
+    sf::Vector2u decodedSize = newImage.getSize();
 
     if (decodedSize.x != frame.width || decodedSize.y != frame.height)
     {
-        //std::cout << "AudioClient: decoded dimensions do not match metadata\n";
         receivedFrames.erase(frameID);
         return;
     }
 
     {
         std::lock_guard<std::mutex> lock(imageMutex);
-        latestScreenImage = std::move(decodedImage);
+
+        decodedImage = std::move(newImage);
+        latestFrameID = frameID;
+        std::cout << "Received complete frame: " << frameID << '\n';
     }
+
+    receivedFrames.erase(frameID);
 
     //std::cout << "Successfully received and decompressed frame "
     //          << frameID << " (" << compressedSize

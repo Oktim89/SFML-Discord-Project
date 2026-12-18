@@ -68,4 +68,5 @@ private:
     std::unique_ptr<sf::Sprite> screenSprite;
     bool client_bool = false;
     bool host = false;
+    std::uint32_t lastDisplayedFrameID = UINT32_MAX;
 };

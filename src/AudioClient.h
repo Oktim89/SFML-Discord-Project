@@ -29,6 +29,8 @@ public:
 
     std::unique_ptr<sf::UdpSocket> socket;
     sf::Image decodedImage;
+    std::uint32_t latestFrameID = UINT32_MAX;
+    std::mutex imageMutex;
 private:
     static constexpr std::size_t MAX_CHUNK_SIZE = 1100;
     static constexpr std::size_t MAX_FRAME_CHUNKS = 10000;
@@ -55,6 +57,6 @@ private:
 
     // The receive thread writes this. If the render thread reads it later,
     // protect that access with this mutex too.
-    std::mutex imageMutex;
-    sf::Image latestScreenImage;
+    
+  
 };

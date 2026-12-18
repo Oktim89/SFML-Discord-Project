@@ -13,7 +13,7 @@ bool ScreenShareRecorder::setScreen(const sf::Image& image)
         std::cout << "ScreenShareRecorder: received an empty image\n";
         return false;
     }
-
+    std::cout << "Capturing screen...\n";
     std::lock_guard<std::mutex> lock(m_mutex);
     m_screen = image;
     return true;
@@ -49,15 +49,17 @@ void ScreenShareRecorder::onProcessSamples()
     }
 
     QueuedFrame frame;
+    frame.frameID = m_nextFrameID++;
     frame.data = *encoded;
     frame.width = size.x;
     frame.height = size.y;
     
 
-
-    //std::cout << "Compressed size: "
-    //    << encoded->size() / 1024
-    //    << " KB\n";
+  /*  std::cout << "Queueing frame ID: " << frame.frameID
+        << " | Size: " << frame.data.size() << '\n';
+    std::cout << "Compressed size: "
+        << encoded->size() / 1024
+        << " KB\n";*/
 
    /* std::cout << "Screen frame compressed: "
               << (static_cast<std::size_t>(size.x) * size.y * 4)
@@ -70,6 +72,7 @@ void ScreenShareRecorder::onProcessSamples()
         m_frameQueue.pop();
 
     m_frameQueue.push(std::move(frame));
+   // std::cout << "Queue size: " << m_frameQueue.size() << '\n';
 }
 
 
@@ -86,7 +89,6 @@ bool ScreenShareRecorder::getNextChunk(ScreenChunk& chunk)
 
         m_currentFrame = std::move(m_frameQueue.front());
         m_frameQueue.pop();
-
         m_currentChunkIndex = 0;
     }
 
@@ -104,6 +106,7 @@ bool ScreenShareRecorder::getNextChunk(ScreenChunk& chunk)
         );
 
     chunk.frameID = m_currentFrame.frameID;
+   // std::cout << "Assigned chunk: " << chunk.frameID << '\n';
     chunk.chunkIndex = static_cast<std::uint32_t>(m_currentChunkIndex);
     chunk.totalChunks = static_cast<std::uint32_t>(totalChunks);
 

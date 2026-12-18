@@ -54,16 +54,16 @@ void Game::update(float dt)
     {
         screenCaptureTimer += dt;
 
-        if (screenCaptureTimer >= 0.1f)
+        if (screenCaptureTimer >= 0.05f)
         {
             screenCaptureTimer = 0.f;
 
             sf::Texture texture(window.getSize());
             texture.update(window);
+            sf::Image i;
+            i = texture.copyToImage();
 
-            image = texture.copyToImage();
-
-            if (screen_recoder.setScreen(image))
+            if (screen_recoder.setScreen(i))
                 screen_recoder.onProcessSamples();
         }
     }
@@ -184,31 +184,33 @@ void Game::renderScreenShare(sf::RenderWindow& target)
         return;
     }
     if (!client_bool) {
-        std::cout << "Something;";
         return;
     }
-    
-    sf::Image ig = ac->decodedImage;
-    const sf::Vector2u size = ig.getSize();
-    std::cout << "ScreenShareRecorder: received an empty image\n";
-    if (size.x == 0 || size.y == 0)
+    sf::Image image;
+    bool newFrameAvailable = false;
+
     {
-        std::cout << "ScreenShareRecorder: received an empty image\n";
-        screen_share = false;
-        
-        return;
-    }
-    else {
-        
-        screen_share = true;
-        if (screenTexture.loadFromImage(ig))
+        std::lock_guard<std::mutex> lock(ac->imageMutex);
+
+        if (ac->latestFrameID != lastDisplayedFrameID)
         {
-          screenSprite = std::make_unique<sf::Sprite>(screenTexture);
+            image = ac->decodedImage;
+            lastDisplayedFrameID = ac->latestFrameID;
+            newFrameAvailable = true;
+            std::cout << "Displaying frame: " << lastDisplayedFrameID << '\n';
         }
     }
+
+    if (newFrameAvailable)
+    {
+        if (screenTexture.loadFromImage(image))
+        {
+            screenSprite = std::make_unique<sf::Sprite>(screenTexture);
+        }
+    }
+
     if (screenSprite)
     {
         target.draw(*screenSprite);
     }
-
 }

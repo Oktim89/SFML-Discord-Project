@@ -86,7 +86,7 @@ void AudioServer::input()
                 chunk.data.data(),
                 chunk.data.size()
             );
-
+            std::cout << "Sending frame: " << chunk.frameID << '\n';
             if (socket.send(
                 packet,
                 sf::IpAddress::LocalHost,
