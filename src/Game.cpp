@@ -57,13 +57,28 @@ bool Game::init()
 void Game::update(float dt)
 {
     if (connected && !as_started) {
-        as = std::make_unique<AudioServer>(recorder);
+        as = std::make_unique<AudioServer>(recorder,screen_recoder);
         as->init();
-
         server_thread = std::thread([&] {   as->input(); });
         server_thread.detach();
-        as_started = true;
 
+
+       
+
+       
+        as_started = true;
+        sf::Texture texture(window.getSize());
+        texture.update(window);
+        image = texture.copyToImage();
+        image.saveToFile("og.png");
+        // std::cout << "X " << image.getSize().x << std::endl;
+        // std::cout << "Y " << image.getSize().y << std::endl;
+        screen_recoder.setScreen(image);
+        screen_recoder.onProcessSamples();
+    }
+    if (as_started) {
+        //std::cout << "Screen Recording started" << std::endl;
+        
     }
     std::vector<Move> moves = board->update();
     if (!moves.empty()) {
@@ -88,8 +103,8 @@ void Game::render()
     window.draw(join_text);
 
     board->render();
-
   
+    
 
 
 }
@@ -129,11 +144,12 @@ void Game::mouseButtonPressed(const sf::Event::MouseButtonPressed* event)
 
             ac = std::make_unique<AudioClient>();
             ac->connect();
-
-
-
             client_thread = std::thread([&] { ac->run(); });
             client_thread.detach();
+
+
+
+
 
 
 
@@ -188,7 +204,7 @@ void Game::renderScreenShare(sf::RenderWindow& w)
      rect.setSize({ 500,500 });
      rect.setPosition({ 300,300 });
      w.draw(rect);
-   
+    
 
 }
 

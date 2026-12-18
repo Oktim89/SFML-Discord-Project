@@ -1,6 +1,7 @@
 #include "AudioServer.h"
 
-AudioServer::AudioServer(AudioStreamRecorder& m_recorder):recorder(m_recorder)
+AudioServer::AudioServer(AudioStreamRecorder& m_recorder, ScreenShareRecorder& screen_recorder)
+    : audioRecorder(m_recorder), screenRecorder(screen_recorder)
 {
 	
 
@@ -11,16 +12,8 @@ void AudioServer::init() {
 	if (u_socket.bind(53000) != sf::Socket::Status::Done) {
 		std::cout << "Error";
 	}
-	else {
-	//
-	}
+	
 
-	if (check_socket.bind(53003) != sf::Socket::Status::Done) {
-		std::cout << "Error";
-	}
-	else {
-		//
-	}
 	
 	
 
@@ -34,59 +27,113 @@ void AudioServer::init() {
 
 
 
+
 void AudioServer::input()
 {
-    std::cout << "In running" << std::endl;
+    std::cout << "Audio and screen server running\n";
+
+    bool audioEndSent = false;
 
     while (running)
     {
-        std::vector<std::int16_t> chunk;
+        bool sentSomething = false;
 
-     
-        if (recorder.getNextChunk(chunk))
+        // -------------------------
+        // AUDIO
+        // -------------------------
+
+        std::vector<std::int16_t> audioChunk;
+
+        if (audioRecorder.getNextChunk(audioChunk))
         {
             sf::Packet packet;
             packet << PacketType::AUDIO;
 
-            for (std::int16_t sample : chunk)
+            for (std::int16_t sample : audioChunk)
             {
                 packet << sample;
             }
 
-            if (u_socket.send(packet, sf::IpAddress::Broadcast, 53001)
-                != sf::Socket::Status::Done)
+            if (u_socket.send(
+                packet,
+                sf::IpAddress::Broadcast,
+                53001
+            ) != sf::Socket::Status::Done)
             {
-                std::cout << "Failed to send audio packet" << std::endl;
+                std::cout << "Failed to send audio packet\n";
                 running = false;
                 break;
             }
 
-            std::cout << "Sent " << chunk.size() << " samples" << std::endl;
+            sentSomething = true;
+        }
+        else if (recordingFinished && !audioEndSent)
+        {
+            sf::Packet packet;
+            packet << PacketType::END;
+
+            if (u_socket.send(
+                packet,
+                sf::IpAddress::Broadcast,
+                53001
+            ) != sf::Socket::Status::Done)
+            {
+                std::cout << "Failed to send END packet\n";
+            }
+            else
+            {
+                std::cout << "Audio END packet sent\n";
+            }
+
+            audioEndSent = true;
+            sentSomething = true;
+        }
+
+        // -------------------------
+        // SCREEN SHARE
+        // -------------------------
+
+        ScreenShareRecorder::ScreenChunk screenChunk;
+
+        if (screenRecorder.getNextChunk(screenChunk))
+        {
+            sf::Packet packet;
+          
+            packet << PacketType::ScreenShare;
+            packet << screenChunk.frameID;
+            packet << screenChunk.chunkIndex;
+            packet << screenChunk.totalChunks;
+            packet << screenChunk.width;
+            packet << screenChunk.height;
+
+            packet.append(
+                screenChunk.data.data(),
+                screenChunk.data.size()
+            );
+
+            if (u_socket.send(
+                packet,
+                sf::IpAddress::LocalHost,
+                53001
+            ) != sf::Socket::Status::Done)
+            {
+                std::cout << "Failed to send screen packet\n";
+                running = false;
+                break;
+            }
+            sf::sleep(sf::milliseconds(15));
+
+            sentSomething = true;
+            std::cout << "Sending frame: " << screenChunk.frameID
+                << " | Chunk: " << screenChunk.chunkIndex
+                << " / " << screenChunk.totalChunks
+                << std::endl;
             
         }
-        else
-        {
-            
-            if (recordingFinished)
-            {
-                sf::Packet packet;
-                packet << PacketType::END;
-
-                if (u_socket.send(packet, sf::IpAddress::Broadcast, 53001)
-                    != sf::Socket::Status::Done)
-                {
-                    std::cout << "Failed to send END packet" << std::endl;
-                }
-                else
-                {
-                    std::cout << "END Packet sent" << std::endl;
-                }
-
-                running = false;
-                break;
-            }
 
        
+        if (!sentSomething)
+        {
             sf::sleep(sf::milliseconds(1));
         }
     }

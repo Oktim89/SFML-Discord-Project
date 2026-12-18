@@ -7,10 +7,11 @@
 #include<mutex>
 #include <memory>
 #include "AudioStreamRecorder.h"
+#include "ScreenShareRecorder.h"
 class AudioServer
 {
 public:
-	AudioServer(AudioStreamRecorder& m_recorder);
+	AudioServer(AudioStreamRecorder& m_recorder, ScreenShareRecorder& screen_recorder);
 	void init();
 
 
@@ -24,8 +25,14 @@ public:
 	std::size_t m_current_sample{};
 	std::vector<std::int16_t> samples;
 	private:
-		AudioStreamRecorder& recorder;
-		sf::UdpSocket check_socket;
+		enum class PacketType : std::uint8_t {
+			AUDIO = 0,
+			END = 1,
+			ScreenShare = 2,
+			ScreenShareEnd = 3
+		};
+		AudioStreamRecorder& audioRecorder;
+		ScreenShareRecorder& screenRecorder;
 		sf::UdpSocket u_socket;
 	std::vector<std::thread> workers;
 	std::vector<std::unique_ptr<sf::UdpSocket>>connecetions;
@@ -45,10 +52,7 @@ public:
 
 
 
-	enum class PacketType : std::uint8_t {
-		AUDIO =0,
-		END=1
-	};
+
 
 
 	friend sf::Packet& operator<<(sf::Packet& packet, const PacketType& type)

@@ -5,16 +5,19 @@
 #include<iostream>
 #include <thread>
 #include "AudioStreamRecorder.h"
+#include "ScreenShareRecorder.h"
+#include <unordered_map>
+#include <vector>
+#include <cstdint>
 
 class AudioClient
 {
 public:
 	void connect();
-	void init();
 	void run();
 	void play(const std::vector<std::int16_t>& samples);
 
-
+	void processScreenPacket(sf::Packet& packet);
 	std::atomic<bool> running = true;
 	std::atomic<bool> connected = false;
 
@@ -34,10 +37,21 @@ private:
 	sf::SoundBuffer buffer;
 	std::unique_ptr<sf::Sound> sound;
 	enum class PacketType : std::uint8_t {
-		AUDIO,
-		END
+		AUDIO = 0,
+		END = 1,
+		ScreenShare = 2,
+		ScreenShareEnd = 3
+	};
+	struct ReceivedFrame
+	{
+		std::vector<std::vector<std::uint8_t>> chunks;
+		std::size_t receivedChunks = 0;
+
+		std::uint32_t width = 0;
+		std::uint32_t height = 0;
 	};
 
+	std::unordered_map<std::uint32_t, ReceivedFrame> m_receivedFrames;
 
 
 	friend sf::Packet& operator<<(sf::Packet& packet, const PacketType& type)

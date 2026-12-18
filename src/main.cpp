@@ -300,6 +300,9 @@ bool getScreenImage() {
 }
 
 void screenShare(Game& game) {
+    if (!game.screen_share) {
+        return;
+    }
     sf::RenderWindow screenShareWindow(sf::VideoMode({ 1350, 900 }), "@Screen_Share");
     if (!game.screen_share) {
         screenShareWindow.close();
@@ -325,7 +328,7 @@ void screenShare(Game& game) {
         screenShareWindow.clear(sf::Color::Black);
         game.renderScreenShare(screenShareWindow);
         screenShareWindow.display();
-        getScreenImage();
+       // getScreenImage();
     
         
         
@@ -415,16 +418,11 @@ int main()
         //'render' element of the game loop
         game.render();
         window.display();
-        sf::Texture texture(window.getSize());
+      
+       
+       
+       
 
-        // Call after drawing but before window.display()
-        texture.update(window);
-
-        // Convert texture into an image
-        sf::Image image = texture.copyToImage();
-
-        // Save as BMP
-        image.saveToFile("screen.bmp");
     }
 
     return 0;

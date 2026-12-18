@@ -5,11 +5,16 @@
 #include "Board.h"
 #include "Server.h"
 #include "Client.h"
-#include"AudioStream.h"
+
 #include "AudioStreamRecorder.h"
 #include "AudioServer.h"
 #include "AudioClient.h"
+
+#include "ScreenShareServer.h"
+#include "ScreenShareClient.h"
+#include"ScreenShareRecorder.h"
 #include "Move.h"
+
 #include<vector>
 
 class Game
@@ -36,8 +41,9 @@ public:
 
 	};
 	GameState gs = MENU;
-	bool screen_share = true;
+	bool screen_share = false;
 	AudioStreamRecorder recorder;
+	ScreenShareRecorder screen_recoder;
 private:
 	sf::RenderWindow& window;
 	sf::Font font{ "../Data/Fonts/OpenSans-Bold.ttf" };
@@ -54,11 +60,16 @@ private:
 	bool as_started = false;
 	std::thread tcp_server_thread;
 	std::thread tcp_client_thread;
-	AudioStream audio_stream;
+	
 
 	std::unique_ptr<AudioClient> ac;
 	std::unique_ptr<AudioServer> as;
 
+	std::unique_ptr<ScreenShareServer> screen_server;
+	std::unique_ptr<ScreenShareClient> screen_client;
+	std::thread screen_server_thread;
+	std::thread screen_client_thread;
+	sf::Image image;
 	std::vector<std::array<sf::Vertex, 4>> onScreen;
 	sf::RectangleShape rect;
 
