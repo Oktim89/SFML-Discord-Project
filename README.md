@@ -16,3 +16,9 @@ As of the Latest update, the voice chat and screen share only
 work on the same computer(local host) and will not work on
 seperate pc's for now. Also, the screen share will not work
 if the host window is on another monitor due to SFML limitations.
+The Audio may be very choppy and echoey as I am using local host as of late
+however, I do plan on fixing that. 
+
+# Audio Branch
+To show that the voice chat is working, use the other branch and it is
+still the same procedure.
