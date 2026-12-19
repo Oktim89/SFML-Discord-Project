@@ -302,7 +302,9 @@ bool getScreenImage() {
 void screenShare(Game& game) {
   
     sf::RenderWindow screenShareWindow(sf::VideoMode({ 1350, 900 }), "@Screen_Share");
-  
+    sf::Vector2i window_pos = screenShareWindow.getPosition();
+    window_pos.x += 1350 / 2;
+    screenShareWindow.setPosition(window_pos);
     bool once = true;
     while (screenShareWindow.isOpen())
     {

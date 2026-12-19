@@ -14,6 +14,9 @@ Game::~Game()
 
 bool Game::init()
 {
+    sf::Vector2i window_pos = window.getPosition();
+    window_pos.x -= 1350 / 2;
+    window.setPosition(window_pos);
     board = std::make_shared<Board>(window);
     board->init();
 
