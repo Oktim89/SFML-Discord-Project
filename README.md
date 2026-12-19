@@ -1,0 +1,18 @@
+# To Use
+
+After you have downloaded the zip file and unzipped it, you find
+your way to the .exe and open it (double-click).
+
+You will see 2 windows: one is for the game, and the other is 
+for screen sharing purposes. Press Host. The screen-share window will now close.
+Then open the .exe file again to get a second window and press Join.
+This will connect both locally.
+
+## EXE PATH
+.exe path: (C: ..\SFML-Discord-Project\out\build\x64-Debug\bin)
+
+# Limitations
+As of the Latest update, the voice chat and screen share only
+work on the same computer(local host) and will not work on
+seperate pc's for now. Also, the screen share will not work
+if the host window is on another monitor due to SFML limitations.
